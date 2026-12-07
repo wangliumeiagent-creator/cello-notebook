@@ -229,6 +229,44 @@ body.metronome-mode {
 .metro-quick:hover { background: #28395b; }
 .metro-quick small { font-size: 10px; }
 #metroStatus { min-height: 20px; font-size: 13px; color: #c4d1ee; }
+#metroOpenTap {
+  min-height: 48px;
+  padding: 8px 28px;
+  border-color: var(--metro-line);
+  border-radius: 24px;
+  background: #263a59;
+  color: var(--metro-cyan);
+  font-weight: 600;
+}
+.metro-tap-panel { padding: 28px 0; }
+.metro-tap-panel h2 { margin: 0 0 12px; }
+.metro-tap-panel p { color: #c4d1ee; }
+#metroTapTarget {
+  display: block;
+  width: min(100%, 320px);
+  aspect-ratio: 1;
+  margin: 28px auto 20px;
+  border: 2px solid var(--metro-cyan);
+  border-radius: 50%;
+  background: #243552;
+  color: #f1f5ff;
+  font-size: 28px;
+  font-weight: 700;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#metroTapTarget:active { background: #315878; }
+#metroTapTarget:focus-visible, .metro-tap-actions button:focus-visible, #metroOpenTap:focus-visible {
+  outline: 3px solid #ffc371;
+  outline-offset: 3px;
+}
+#metroTapResult { display: block; min-height: 48px; font-size: 36px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#metroTapHint { min-height: 40px; }
+.metro-tap-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.metro-tap-actions button { min-height: 44px; border-color: var(--metro-line); background: #263a59; color: #f1f5ff; }
+#metroTapApply:not(:disabled) { background: var(--metro-cyan); color: #101526; font-weight: 700; }
+.metro-tap-actions button:disabled { opacity: .5; }
 #metroSheet {
   position: fixed;
   inset: auto 0 0;
@@ -356,6 +394,7 @@ body.metronome-mode {
     <a href="#home" aria-label="返回首页">←</a>
     <h1 id="metroTitle">节拍器</h1>
   </header>
+  <div id="metroMain">
   <button type="button" id="metroSettings" aria-haspopup="dialog">
     <span id="metroMeter">4/4</span><span id="metroDivision">每拍 1 下</span><span>设置 <span aria-hidden="true">⌄</span></span>
   </button>
@@ -377,6 +416,20 @@ body.metronome-mode {
     <button type="button" class="metro-quick" data-metro-step="10" aria-label="提高 10 BPM">+10 <small>BPM</small></button>
   </div>
   <p id="metroStatus" role="status"></p>
+  <button type="button" id="metroOpenTap">敲击测速</button>
+  </div>
+  <section id="metroTapPanel" class="metro-tap-panel" aria-labelledby="metroTapTitle" hidden>
+    <h2 id="metroTapTitle">敲击测速</h2>
+    <p>按每一拍的节奏敲击屏幕，或按键盘 T / 空格。</p>
+    <button type="button" id="metroTapTarget" aria-label="按节奏敲击">敲一下</button>
+    <output id="metroTapResult" aria-live="polite">等待敲击</output>
+    <p id="metroTapHint">连续敲击至少 4 下，获得较稳定的速度。</p>
+    <div class="metro-tap-actions">
+      <button type="button" id="metroTapReset">重新测</button>
+      <button type="button" id="metroTapApply" disabled>使用此速度</button>
+      <button type="button" id="metroTapBack">返回节拍器</button>
+    </div>
+  </section>
   <dialog id="metroSheet" aria-labelledby="metroSheetTitle">
     <form id="metroForm">
       <div id="metroSettingsPanel">
@@ -890,7 +943,36 @@ function validateData(data=allEnabledNotes()){
 const api={OPEN_STRINGS,POSITIONS,SOURCE,pitchForMidi,openString,position,noteAt,positionNotes,allEnabledNotes,validateData};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.CelloFingerboard=api;
 })(globalThis);
-</script><script>function createMetronome({audioReady, context, tone}) {
+</script><script>function createTapTempo() {
+  let times = [];
+  return {
+    reset() { times = []; },
+    add(time) {
+      if (!Number.isFinite(time)) return {kind: 'ignored'};
+      const previous = times.at(-1);
+      let restarted = false;
+      if (previous !== undefined) {
+        const interval = time - previous;
+        if (interval < 180) return {kind: 'ignored'};
+        if (interval < 250 || interval > 3000) {
+          times = [];
+          restarted = true;
+        }
+      }
+      times.push(time);
+      if (times.length > 6) times.shift();
+      if (times.length === 1) return {kind: 'waiting', restarted};
+      const intervals = times.slice(1).map((at, index) => at - times[index]);
+      const sorted = [...intervals].sort((a, b) => a - b);
+      const middle = Math.floor(sorted.length / 2);
+      const median = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+      return {kind: 'measured', bpm: Math.round(60000 / median), ready: intervals.length >= 3};
+    }
+  };
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = {createTapTempo};
+
+function createMetronome({audioReady, context, tone}) {
   const view = document.getElementById('metronomeView');
   const find = selector => view.querySelector(selector);
   const tempo = find('#metroTempo');
@@ -908,6 +990,12 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Cell
   const beats = find('#metroBeats');
   const light = find('.metro-dial-light');
   const status = find('#metroStatus');
+  const main = find('#metroMain');
+  const tapPanel = find('#metroTapPanel');
+  const tapTarget = find('#metroTapTarget');
+  const tapResult = find('#metroTapResult');
+  const tapHint = find('#metroTapHint');
+  const tapApply = find('#metroTapApply');
   const storageKey = 'cello-notebook-metronome-v1';
   const denominators = [2, 4, 8, 16];
   const subdivisions = [1, 2, 3, 4];
@@ -1088,7 +1176,8 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Cell
       const start = run.start + tick * run.interval;
       const beat = Math.floor(tick / settings.subdivision) % run.beats;
       const offbeat = tick % settings.subdivision !== 0;
-      const node = tone(offbeat ? 560 : beat === 0 ? 1500 : 960, start, offbeat ? .033 : .05, true);
+      const level = offbeat ? .24 : beat === 0 ? .52 : .42;
+      const node = tone(offbeat ? 560 : beat === 0 ? 1500 : 960, start, offbeat ? .04 : .065, true, level);
       nodes.add(node);
       node.addEventListener('ended', () => nodes.delete(node), {once: true});
     }
@@ -1125,6 +1214,65 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Cell
   function setTempo(value) {
     update({bpm: Number.isInteger(value) ? Math.min(240, Math.max(20, value)) : settings.bpm});
   }
+
+  const tapMeter = createTapTempo();
+  let measuredBpm = null;
+  function resetTap() {
+    tapMeter.reset();
+    measuredBpm = null;
+    tapResult.textContent = '等待敲击';
+    tapHint.textContent = '连续敲击至少 4 下，获得较稳定的速度。';
+    tapApply.disabled = true;
+  }
+  function closeTap() {
+    if (tapPanel.hidden) return;
+    tapPanel.hidden = true;
+    main.hidden = false;
+    resetTap();
+  }
+  function recordTap(time) {
+    const result = tapMeter.add(time);
+    if (result.kind === 'ignored') return;
+    if (result.kind === 'waiting') {
+      measuredBpm = null;
+      tapApply.disabled = true;
+      tapResult.textContent = '继续敲击';
+      tapHint.textContent = result.restarted ? '间隔超出 20–240 BPM，已重新计数。' : '继续敲击，至少需要 4 下。';
+      return;
+    }
+    measuredBpm = result.bpm;
+    tapResult.textContent = measuredBpm + ' BPM';
+    tapApply.disabled = !result.ready;
+    tapHint.textContent = result.ready ? '测得速度可用于节拍器；继续敲击会更新结果。' : '继续敲击，至少需要 4 下。';
+  }
+  find('#metroOpenTap').onclick = () => {
+    resetTap();
+    main.hidden = true;
+    tapPanel.hidden = false;
+    tapTarget.focus();
+  };
+  tapTarget.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    recordTap(event.timeStamp);
+  });
+  document.addEventListener('keydown', event => {
+    if (tapPanel.hidden || view.hidden || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input,textarea,select,[contenteditable=true]')) return;
+    if (event.code !== 'KeyT' && event.code !== 'Space') return;
+    if (target?.closest('button,a') && target !== tapTarget) return;
+    event.preventDefault();
+    recordTap(event.timeStamp);
+  });
+  find('#metroTapReset').onclick = resetTap;
+  find('#metroTapBack').onclick = () => { closeTap(); find('#metroOpenTap').focus(); };
+  tapApply.onclick = () => {
+    if (measuredBpm === null || tapApply.disabled) return;
+    setTempo(measuredBpm);
+    closeTap();
+    status.textContent = '已采用 ' + settings.bpm + ' BPM' + (playback ? '，从第一拍重新开始。' : '。');
+    find('#metroOpenTap').focus();
+  };
 
   tempo.addEventListener('change', () => setTempo(/^\d+$/.test(tempo.value) ? Number(tempo.value) : NaN));
   tempo.addEventListener('keydown', event => {
@@ -1227,6 +1375,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Cell
     hide() {
       if (view.hidden) return;
       stop();
+      closeTap();
       sheet.close();
       view.hidden = true;
       document.body.classList.remove('metronome-mode');
@@ -1410,7 +1559,7 @@ async function audioReady({samples=true}={}){
   await ensureAudioRunning(active);
  }
 }
-function tone(hz,start,duration,click=false){if(!click){const voice=CelloAudio.play(ctx,hz,start,duration);activeNodes.add(voice);voice.onended=()=>activeNodes.delete(voice);return voice;}const osc=ctx.createOscillator(),gain=ctx.createGain();osc.type=click?'sine':'triangle';osc.frequency.value=hz;const end=start+duration;gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(click?.10:.13,start+.007);gain.gain.setValueAtTime(click?.08:.11,Math.max(start+.008,end-.025));gain.gain.linearRampToValueAtTime(0,end);osc.connect(gain);gain.connect(ctx.destination);osc.start(start);osc.stop(end+.01);activeNodes.add(osc);osc.onended=()=>{activeNodes.delete(osc);osc.disconnect();gain.disconnect();};return osc;}
+function tone(hz,start,duration,click=false,metroLevel){if(!click){const voice=CelloAudio.play(ctx,hz,start,duration);activeNodes.add(voice);voice.onended=()=>activeNodes.delete(voice);return voice;}const osc=ctx.createOscillator(),gain=ctx.createGain(),metro=metroLevel!==undefined;osc.type=metro?'triangle':'sine';osc.frequency.value=hz;const end=start+duration;gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(metro ? metroLevel : .10,start+(metro ? .004 : .007));gain.gain.setValueAtTime(metro ? metroLevel*.55 : .08,Math.max(start+.008,end-.025));gain.gain.linearRampToValueAtTime(0,end);osc.connect(gain);gain.connect(ctx.destination);osc.start(start);osc.stop(end+.01);activeNodes.add(osc);osc.onended=()=>{activeNodes.delete(osc);osc.disconnect();gain.disconnect();};return osc;}
 function clearActive(keepLine=false){document.querySelectorAll('.note-event.active').forEach(e=>e.classList.remove('active'));if(!keepLine)document.querySelectorAll('.score-line.playing').forEach(e=>e.classList.remove('playing'));}
 function followActiveNote(el,r){const line=el.closest('.score-line');if(!line)return;const behavior=matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth';if(r.activeLine!==line){r.activeLine?.classList.remove('playing');r.activeLine=line;line.classList.add('playing');if($('#followScore').checked)line.scrollIntoView({behavior,block:'center',inline:'nearest'});}if($('#followScore').checked&&line.scrollWidth>line.clientWidth){const note=el.getBoundingClientRect(),box=line.getBoundingClientRect(),left=Math.max(0,Math.min(line.scrollWidth-line.clientWidth,line.scrollLeft+note.left-box.left+note.width/2-line.clientWidth/2));line.scrollTo({left,behavior});}}
 function stop(message=true){generation++;if(frame)cancelAnimationFrame(frame);frame=null;run=null;paused=null;for(const n of activeNodes)try{n.stop();}catch(e){}activeNodes.clear();clearActive();$('#progress').style.width='0%';$('#play').textContent='▶ 播放';if(message)$('#playerStatus').textContent='已停止。';}
