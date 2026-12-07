@@ -15,6 +15,7 @@
     <a href="#home" aria-label="返回首页">←</a>
     <h1 id="metroTitle">节拍器</h1>
   </header>
+  <div id="metroMain">
   <button type="button" id="metroSettings" aria-haspopup="dialog">
     <span id="metroMeter">4/4</span><span id="metroDivision">每拍 1 下</span><span>设置 <span aria-hidden="true">⌄</span></span>
   </button>
@@ -36,6 +37,20 @@
     <button type="button" class="metro-quick" data-metro-step="10" aria-label="提高 10 BPM">+10 <small>BPM</small></button>
   </div>
   <p id="metroStatus" role="status"></p>
+  <button type="button" id="metroOpenTap">敲击测速</button>
+  </div>
+  <section id="metroTapPanel" class="metro-tap-panel" aria-labelledby="metroTapTitle" hidden>
+    <h2 id="metroTapTitle">敲击测速</h2>
+    <p>按每一拍的节奏敲击屏幕，或按键盘 T / 空格。</p>
+    <button type="button" id="metroTapTarget" aria-label="按节奏敲击">敲一下</button>
+    <output id="metroTapResult" aria-live="polite">等待敲击</output>
+    <p id="metroTapHint">连续敲击至少 4 下，获得较稳定的速度。</p>
+    <div class="metro-tap-actions">
+      <button type="button" id="metroTapReset">重新测</button>
+      <button type="button" id="metroTapApply" disabled>使用此速度</button>
+      <button type="button" id="metroTapBack">返回节拍器</button>
+    </div>
+  </section>
   <dialog id="metroSheet" aria-labelledby="metroSheetTitle">
     <form id="metroForm">
       <div id="metroSettingsPanel">

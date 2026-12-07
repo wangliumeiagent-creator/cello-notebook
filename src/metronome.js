@@ -1,3 +1,32 @@
+function createTapTempo() {
+  let times = [];
+  return {
+    reset() { times = []; },
+    add(time) {
+      if (!Number.isFinite(time)) return {kind: 'ignored'};
+      const previous = times.at(-1);
+      let restarted = false;
+      if (previous !== undefined) {
+        const interval = time - previous;
+        if (interval < 180) return {kind: 'ignored'};
+        if (interval < 250 || interval > 3000) {
+          times = [];
+          restarted = true;
+        }
+      }
+      times.push(time);
+      if (times.length > 6) times.shift();
+      if (times.length === 1) return {kind: 'waiting', restarted};
+      const intervals = times.slice(1).map((at, index) => at - times[index]);
+      const sorted = [...intervals].sort((a, b) => a - b);
+      const middle = Math.floor(sorted.length / 2);
+      const median = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+      return {kind: 'measured', bpm: Math.round(60000 / median), ready: intervals.length >= 3};
+    }
+  };
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = {createTapTempo};
+
 function createMetronome({audioReady, context, tone}) {
   const view = document.getElementById('metronomeView');
   const find = selector => view.querySelector(selector);
@@ -16,6 +45,12 @@ function createMetronome({audioReady, context, tone}) {
   const beats = find('#metroBeats');
   const light = find('.metro-dial-light');
   const status = find('#metroStatus');
+  const main = find('#metroMain');
+  const tapPanel = find('#metroTapPanel');
+  const tapTarget = find('#metroTapTarget');
+  const tapResult = find('#metroTapResult');
+  const tapHint = find('#metroTapHint');
+  const tapApply = find('#metroTapApply');
   const storageKey = 'cello-notebook-metronome-v1';
   const denominators = [2, 4, 8, 16];
   const subdivisions = [1, 2, 3, 4];
@@ -196,7 +231,8 @@ function createMetronome({audioReady, context, tone}) {
       const start = run.start + tick * run.interval;
       const beat = Math.floor(tick / settings.subdivision) % run.beats;
       const offbeat = tick % settings.subdivision !== 0;
-      const node = tone(offbeat ? 560 : beat === 0 ? 1500 : 960, start, offbeat ? .033 : .05, true);
+      const level = offbeat ? .24 : beat === 0 ? .52 : .42;
+      const node = tone(offbeat ? 560 : beat === 0 ? 1500 : 960, start, offbeat ? .04 : .065, true, level);
       nodes.add(node);
       node.addEventListener('ended', () => nodes.delete(node), {once: true});
     }
@@ -233,6 +269,65 @@ function createMetronome({audioReady, context, tone}) {
   function setTempo(value) {
     update({bpm: Number.isInteger(value) ? Math.min(240, Math.max(20, value)) : settings.bpm});
   }
+
+  const tapMeter = createTapTempo();
+  let measuredBpm = null;
+  function resetTap() {
+    tapMeter.reset();
+    measuredBpm = null;
+    tapResult.textContent = '等待敲击';
+    tapHint.textContent = '连续敲击至少 4 下，获得较稳定的速度。';
+    tapApply.disabled = true;
+  }
+  function closeTap() {
+    if (tapPanel.hidden) return;
+    tapPanel.hidden = true;
+    main.hidden = false;
+    resetTap();
+  }
+  function recordTap(time) {
+    const result = tapMeter.add(time);
+    if (result.kind === 'ignored') return;
+    if (result.kind === 'waiting') {
+      measuredBpm = null;
+      tapApply.disabled = true;
+      tapResult.textContent = '继续敲击';
+      tapHint.textContent = result.restarted ? '间隔超出 20–240 BPM，已重新计数。' : '继续敲击，至少需要 4 下。';
+      return;
+    }
+    measuredBpm = result.bpm;
+    tapResult.textContent = measuredBpm + ' BPM';
+    tapApply.disabled = !result.ready;
+    tapHint.textContent = result.ready ? '测得速度可用于节拍器；继续敲击会更新结果。' : '继续敲击，至少需要 4 下。';
+  }
+  find('#metroOpenTap').onclick = () => {
+    resetTap();
+    main.hidden = true;
+    tapPanel.hidden = false;
+    tapTarget.focus();
+  };
+  tapTarget.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    recordTap(event.timeStamp);
+  });
+  document.addEventListener('keydown', event => {
+    if (tapPanel.hidden || view.hidden || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input,textarea,select,[contenteditable=true]')) return;
+    if (event.code !== 'KeyT' && event.code !== 'Space') return;
+    if (target?.closest('button,a') && target !== tapTarget) return;
+    event.preventDefault();
+    recordTap(event.timeStamp);
+  });
+  find('#metroTapReset').onclick = resetTap;
+  find('#metroTapBack').onclick = () => { closeTap(); find('#metroOpenTap').focus(); };
+  tapApply.onclick = () => {
+    if (measuredBpm === null || tapApply.disabled) return;
+    setTempo(measuredBpm);
+    closeTap();
+    status.textContent = '已采用 ' + settings.bpm + ' BPM' + (playback ? '，从第一拍重新开始。' : '。');
+    find('#metroOpenTap').focus();
+  };
 
   tempo.addEventListener('change', () => setTempo(/^\d+$/.test(tempo.value) ? Number(tempo.value) : NaN));
   tempo.addEventListener('keydown', event => {
@@ -335,6 +430,7 @@ function createMetronome({audioReady, context, tone}) {
     hide() {
       if (view.hidden) return;
       stop();
+      closeTap();
       sheet.close();
       view.hidden = true;
       document.body.classList.remove('metronome-mode');

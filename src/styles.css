@@ -229,6 +229,44 @@ body.metronome-mode {
 .metro-quick:hover { background: #28395b; }
 .metro-quick small { font-size: 10px; }
 #metroStatus { min-height: 20px; font-size: 13px; color: #c4d1ee; }
+#metroOpenTap {
+  min-height: 48px;
+  padding: 8px 28px;
+  border-color: var(--metro-line);
+  border-radius: 24px;
+  background: #263a59;
+  color: var(--metro-cyan);
+  font-weight: 600;
+}
+.metro-tap-panel { padding: 28px 0; }
+.metro-tap-panel h2 { margin: 0 0 12px; }
+.metro-tap-panel p { color: #c4d1ee; }
+#metroTapTarget {
+  display: block;
+  width: min(100%, 320px);
+  aspect-ratio: 1;
+  margin: 28px auto 20px;
+  border: 2px solid var(--metro-cyan);
+  border-radius: 50%;
+  background: #243552;
+  color: #f1f5ff;
+  font-size: 28px;
+  font-weight: 700;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#metroTapTarget:active { background: #315878; }
+#metroTapTarget:focus-visible, .metro-tap-actions button:focus-visible, #metroOpenTap:focus-visible {
+  outline: 3px solid #ffc371;
+  outline-offset: 3px;
+}
+#metroTapResult { display: block; min-height: 48px; font-size: 36px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#metroTapHint { min-height: 40px; }
+.metro-tap-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.metro-tap-actions button { min-height: 44px; border-color: var(--metro-line); background: #263a59; color: #f1f5ff; }
+#metroTapApply:not(:disabled) { background: var(--metro-cyan); color: #101526; font-weight: 700; }
+.metro-tap-actions button:disabled { opacity: .5; }
 #metroSheet {
   position: fixed;
   inset: auto 0 0;
